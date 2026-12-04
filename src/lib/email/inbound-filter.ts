@@ -34,7 +34,13 @@ const BOUNCE_SUBJECT =
 
 export function shouldAcceptInbound(
   email: ParsedInbound,
-  opts?: { isReply?: boolean },
+  opts?: {
+    isReply?: boolean;
+    /** The email carries at least one file. A customer who pastes a screenshot
+     *  and types nothing has still sent a request, so a missing body is then
+     *  not a reason to drop it. */
+    hasAttachments?: boolean;
+  },
 ): FilterDecision {
   const headers = email.headers;
 
@@ -80,6 +86,10 @@ export function shouldAcceptInbound(
   //    quote-only body — the processor stores the raw text and threads it, so
   //    over-stripping must NOT silently drop a genuine reply (req 5.1). Only a
   //    truly empty reply (no text at all) is dropped.
+  //    Either way, an email that carries a file is real content: a screenshot
+  //    sent with no typed words is exactly how many people report a problem.
+  if (opts?.hasAttachments) return { accept: true };
+
   const raw = email.text ?? "";
   if (opts?.isReply) {
     if (raw.trim().length === 0) return { accept: false, reason: "empty-body" };

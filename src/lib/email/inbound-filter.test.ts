@@ -194,6 +194,61 @@ Sent from my iPhone`;
   });
 });
 
+describe("shouldAcceptInbound — a file with no words (screenshot-only email)", () => {
+  it("accepts an empty new email when it carries an attachment", () => {
+    expect(
+      shouldAcceptInbound(fixture({}, { text: "" }), { hasAttachments: true }),
+    ).toEqual({ accept: true });
+  });
+
+  it("accepts an empty reply when it carries an attachment", () => {
+    expect(
+      shouldAcceptInbound(fixture({}, { text: "" }), {
+        isReply: true,
+        hasAttachments: true,
+      }),
+    ).toEqual({ accept: true });
+  });
+
+  it("accepts a quote-only new email when it carries an attachment", () => {
+    const text = `On Mon, Jan 8, 2026 at 11:14, Priya <priya@axiom.it> wrote:
+> Try clearing the cache.`;
+    expect(
+      shouldAcceptInbound(fixture({}, { text }), { hasAttachments: true }),
+    ).toEqual({ accept: true });
+  });
+
+  it("still drops an empty email with NO attachment", () => {
+    expect(
+      shouldAcceptInbound(fixture({}, { text: "" }), { hasAttachments: false }),
+    ).toEqual({ accept: false, reason: "empty-body" });
+  });
+
+  it("does NOT let an attachment rescue an automated email", () => {
+    // The auto-reply / bounce / list defences must still win: a vacation
+    // responder with a logo image is not a customer request.
+    const withFile = { hasAttachments: true };
+    expect(
+      shouldAcceptInbound(
+        fixture({ "Auto-Submitted": "auto-replied" }, { text: "" }),
+        withFile,
+      ),
+    ).toEqual({ accept: false, reason: "auto-submitted" });
+    expect(
+      shouldAcceptInbound(fixture({ "List-Id": "<news.example.com>" }, { text: "" }), withFile),
+    ).toEqual({ accept: false, reason: "list-mail" });
+    expect(
+      shouldAcceptInbound(fixture({ "Return-Path": "<>" }, { text: "" }), withFile),
+    ).toEqual({ accept: false, reason: "bounce-empty-return-path" });
+    expect(
+      shouldAcceptInbound(
+        fixture({}, { subject: "Undeliverable: hi", text: "" }),
+        withFile,
+      ),
+    ).toEqual({ accept: false, reason: "bounce-subject" });
+  });
+});
+
 describe("stripQuotesAndSignatures", () => {
   it("returns reply text above a Gmail-style quote", () => {
     const text = `Thanks, that worked.

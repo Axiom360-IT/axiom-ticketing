@@ -5,6 +5,54 @@ entries go at the top; date them.
 
 ---
 
+## 2026-12-02 · Screenshots in support emails no longer disappear silently
+
+**Report.** The coordinator: support is not receiving the actual email request,
+and clients' screenshots sent by email cannot be seen on the ticket. The gaps
+below were found by reading the code. The one ticket checked afterwards
+(SJ-20261019-001) turned out not to be one of them: its 19 Oct image is saved
+and opens, and Resend's copy of the client's 29 Nov reply had no image in it
+at all. These are fixed because each one could lose a file without a trace.
+
+**Where a screenshot could be lost, and what changed.**
+  * **An email with a file and no typed words was dropped as "empty-body"** — no
+    ticket, no reply, one log line. It now counts as a request: before dropping
+    an empty body we look for attachments, and if there are any (or the look
+    itself fails) the email is accepted, with a stand-in line such as "(No message
+    text — the sender attached 1 file.)". The auto-reply / bounce / list-mail
+    checks still run first, so a vacation responder with a logo is still dropped.
+  * **A reply held for moderation lost its files for good**, even after approval.
+    They are still not stored while the sender is unvetted (a ticket number can be
+    guessed, and anyone who knew one could otherwise fill our storage). Instead
+    the Resend email id is kept on the message (`messages.provider_email_id`,
+    migration `add-message-provider-email-id`, additive) and the files are fetched
+    when a moderator approves it. A message held before this change has no id, so
+    its files cannot be recovered automatically.
+  * **A skipped file left no trace.** Now an internal note on the ticket (author
+    "System", staff only, never shown to the customer) lists each file that was not
+    saved and why — unsupported type, over 10 MB, download failed, contents not
+    matching the type, could not be saved — plus the Resend email id to look it up.
+    If the attachment list itself could not be fetched, the note says so rather
+    than implying there were none.
+  * **One failed request to Resend lost the files.** The attachment list and each
+    download now retry up to three times on a network error, 429 or 5xx (a 404 or
+    403 is not retried). Previously any failure read as "no attachments".
+  * **A queue hiccup deleted a stored file.** If the scan event could not be sent
+    after the upload, the row was removed. The file now stays (scan status
+    "pending", visible to staff) — same state as when the queue is over its
+    allowance.
+
+**Not changed (deliberately).**
+  * Staff replying *by email* with a file still does not store it.
+  * A file Resend labels with an unusual type (e.g. `application/octet-stream`)
+    is still skipped — but now says so in the note, which will show whether it
+    happens in practice.
+  * If Resend no longer holds a held email by the time it is approved, the note
+    says its attachments could not be retrieved. Resend's retention is not
+    something we have confirmed.
+
+---
+
 ## 2026-11-26 · A health ring for the ticket breakdowns
 
 **Ask.** A two-level ring chart with a table beside it, as in another product's

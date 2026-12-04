@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { audit } from "@/lib/audit";
 import { type SessionUser, can } from "@/lib/auth/can";
 import { productionContext } from "@/lib/auth/can-context";
+import { ingestInboundAttachments } from "@/lib/email/inbound-attachments";
 import { requireSessionUser } from "@/lib/auth/session";
 import { db, transactional } from "@/lib/db/client";
 import { messages } from "@/lib/db/schema/messages";
@@ -77,6 +78,7 @@ async function loadHeldForModeration(messageId: string, user: SessionUser) {
       authorName: messages.authorName,
       body: messages.body,
       moderationStatus: messages.moderationStatus,
+      providerEmailId: messages.providerEmailId,
     })
     .from(messages)
     .where(eq(messages.id, messageId))
@@ -180,6 +182,20 @@ async function applyApproval(
       from: msg.authorEmail,
     },
   });
+
+  // A held message's files were not stored while its sender was unvetted; a
+  // moderator has now vouched for it, so fetch them from Resend and attach them
+  // (and note on the ticket any that could not be). Before the notification, so
+  // whoever clicks through finds the screenshot already there. Messages held
+  // before the id was recorded have none to fetch. Never throws.
+  if (msg.providerEmailId) {
+    await ingestInboundAttachments({
+      ticketId: ticket.id,
+      messageId,
+      providerEmailId: msg.providerEmailId,
+      fromEmail: msg.authorEmail,
+    });
+  }
 
   // The message is now live — notify the assignee (if any), plus
   // Coordinator + Super Admin always, like every other customer-reply path.

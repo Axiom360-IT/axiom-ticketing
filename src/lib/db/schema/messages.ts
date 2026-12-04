@@ -46,6 +46,11 @@ export const messages = pgTable(
       onDelete: "set null",
     }),
     reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    // For a message that arrived by email: the id Resend gave that received
+    // email. A held message's files are only saved once a moderator approves it,
+    // and this is what they are fetched by. It also ties a message back to the
+    // email in Resend's Receiving tab when someone asks "where did this go?".
+    providerEmailId: text("provider_email_id"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .default(sql`now()`),

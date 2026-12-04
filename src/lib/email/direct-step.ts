@@ -46,6 +46,7 @@ export const READ_ONLY_STEPS: ReadonlySet<string> = new Set([
   "fetch-email-content",
   "resolve-by-message-refs",
   "resolve-by-subject-sender",
+  "check-attachments",
   "load-ticket",
   "classify-sender",
   "moderation-enabled",

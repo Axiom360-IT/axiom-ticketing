@@ -4,7 +4,6 @@ import { eventType } from "inngest";
 import { audit } from "@/lib/audit";
 import { db, transactional } from "@/lib/db/client";
 import { users } from "@/lib/db/schema/auth";
-import { attachments } from "@/lib/db/schema/attachments";
 import { messages } from "@/lib/db/schema/messages";
 import { roles, userRoles } from "@/lib/db/schema/rbac";
 import { tickets } from "@/lib/db/schema/tickets";
@@ -16,10 +15,13 @@ import {
   stripQuotesAndSignatures,
 } from "@/lib/email/inbound-filter";
 import {
-  downloadInboundAttachment,
   fetchResendInboundAttachments,
   fetchResendInboundContent,
 } from "@/lib/email/fetch-inbound";
+import {
+  ingestInboundAttachments,
+  noTextPlaceholder,
+} from "@/lib/email/inbound-attachments";
 import {
   extractTicketNumber,
   type NormalizedInboundEmail,
@@ -37,12 +39,6 @@ import {
   resolveTicketBySubjectSender,
 } from "@/lib/tickets/inbound-threading";
 import { senderAuthVerdict } from "@/lib/email/auth-results";
-import { matchesMagicBytes } from "@/lib/storage/magic-bytes";
-import {
-  isAllowedMimeType,
-  MAX_FILE_BYTES,
-  sanitizeFilename,
-} from "@/lib/storage/mime";
 import { guestTicketUrl, ticketTrackingUrl } from "@/lib/tokens";
 import { getAppUrl } from "@/lib/request";
 import { getSetting } from "@/lib/settings";
@@ -50,10 +46,6 @@ import { computeDueTimesForNewTicket, type Priority } from "@/lib/sla";
 import { classifyStream } from "@/lib/tickets/stream";
 import { resumeFromAwaitingCustomer } from "@/lib/tickets/awaiting-customer";
 import { resolveTicketOrgForGuest } from "@/lib/tickets/org";
-import {
-  attachmentStorageKey,
-  uploadObject,
-} from "@/lib/storage/upload";
 import { generateTicketNumber } from "@/lib/ticket-number";
 import { type InboundStep } from "@/lib/email/direct-step";
 import { inngest } from "../client";
@@ -93,78 +85,6 @@ async function isStaffUser(userId: string): Promise<boolean> {
     .innerJoin(roles, eq(userRoles.roleId, roles.id))
     .where(eq(userRoles.userId, userId));
   return rows.some((r) => r.name !== "Customer");
-}
-
-// Ingest a received email's attachments onto a ticket message. Lists them from
-// Resend (fresh signed URLs), then for each enforces the MIME allowlist + size
-// cap + magic-byte verify, uploads to R2, and records the row — identical
-// guarantees to the browser direct-upload path (ARCHITECTURE §11). Best-effort:
-// a failure on one attachment never throws, so the message body always stands
-// and the caller's step is never forced to retry (which could double-post).
-async function ingestInboundAttachments(opts: {
-  ticketId: string;
-  messageId: string;
-  providerEmailId: string | undefined;
-  fromEmail: string;
-}): Promise<void> {
-  const { ticketId, messageId, providerEmailId, fromEmail } = opts;
-  if (!providerEmailId) return;
-
-  let list;
-  try {
-    list = await fetchResendInboundAttachments(providerEmailId);
-  } catch (err) {
-    console.error("[process-inbound-email] attachment list failed:", err);
-    return;
-  }
-
-  for (const meta of list) {
-    try {
-      const declared = meta.contentType.toLowerCase();
-      if (!isAllowedMimeType(declared)) continue;
-      if (meta.sizeBytes > MAX_FILE_BYTES) continue;
-
-      const buf = await downloadInboundAttachment(meta.downloadUrl, MAX_FILE_BYTES);
-      if (!buf) continue;
-      if (!matchesMagicBytes(declared, new Uint8Array(buf.subarray(0, 16)))) {
-        continue;
-      }
-
-      const sanitized = sanitizeFilename(meta.filename || "attachment");
-      const [row] = await db
-        .insert(attachments)
-        .values({
-          ticketId,
-          messageId,
-          uploadedById: null,
-          uploadedByEmail: fromEmail,
-          fileName: sanitized,
-          originalFileName: meta.filename,
-          storageKey: "",
-          mimeType: declared,
-          sizeBytes: buf.byteLength,
-          scanStatus: "pending",
-        })
-        .returning({ id: attachments.id });
-      const storageKey = attachmentStorageKey(ticketId, row.id, sanitized);
-      try {
-        await uploadObject(storageKey, new Uint8Array(buf), declared);
-        await db
-          .update(attachments)
-          .set({ storageKey, uploadConfirmedAt: new Date() })
-          .where(eq(attachments.id, row.id));
-        await inngest.send({
-          name: "attachment/uploaded",
-          data: { attachmentId: row.id },
-        });
-      } catch (err) {
-        console.error("[process-inbound-email] attachment upload failed:", err);
-        await db.delete(attachments).where(eq(attachments.id, row.id));
-      }
-    } catch (err) {
-      console.error("[process-inbound-email] attachment ingest failed:", err);
-    }
-  }
 }
 
 /**
@@ -316,14 +236,38 @@ export async function runInboundEmail(
 
   // 1. Filter (auto-reply/bounce/list defenses always apply; the empty-body
   //    rule is lenient for a reply to a known ticket).
-  const decision = shouldAcceptInbound(
-    {
-      headers: new Map(Object.entries(payload.headers)),
-      subject: payload.subject,
-      text: payload.text,
-    },
-    { isReply: Boolean(ticketNumber) },
-  );
+  const filterInput = {
+    headers: new Map(Object.entries(payload.headers)),
+    subject: payload.subject,
+    text: payload.text,
+  };
+  const isReply = Boolean(ticketNumber);
+  let decision = shouldAcceptInbound(filterInput, { isReply });
+
+  // An email with no typed text is dropped as empty — but a customer who pastes
+  // a screenshot and writes nothing has still made a request. So before giving
+  // up on an empty body, look for attachments. If the look itself fails we keep
+  // the email: losing a real report is worse than one blank ticket.
+  // `noTextBody` is what stands in for the missing words on the ticket.
+  let noTextBody: string | null = null;
+  if (
+    !decision.accept &&
+    decision.reason === "empty-body" &&
+    payload.providerEmailId
+  ) {
+    const emailId = payload.providerEmailId;
+    const files = await step.run("check-attachments", async () => {
+      const list = await fetchResendInboundAttachments(emailId);
+      return list.ok ? { count: list.items.length } : { count: null };
+    });
+    if (files.count === null || files.count > 0) {
+      decision = shouldAcceptInbound(filterInput, {
+        isReply,
+        hasAttachments: true,
+      });
+      noTextBody = noTextPlaceholder(files.count);
+    }
+  }
   if (!decision.accept) {
     console.info(
       `[process-inbound-email] dropped (${decision.reason}) eventId=${eventId} from=${payload.fromEmail}`,
@@ -334,7 +278,7 @@ export async function runInboundEmail(
   // 2. No ticket token → fresh "email to support" → open a new ticket.
   if (!ticketNumber) {
     const result = await step.run("create-ticket-from-email", async () =>
-      createTicketFromInbound(payload, appUrl),
+      createTicketFromInbound(payload, appUrl, noTextBody),
     );
     if (result.status === "created") {
       // Index this email's Message-ID so a reply to it (or to the
@@ -513,7 +457,9 @@ export async function runInboundEmail(
   const stripped = stripQuotesAndSignatures(payload.text ?? "", {
     subject: payload.subject,
   });
-  const messageBody = stripped.length > 0 ? stripped : (payload.text ?? "");
+  const rawBody = stripped.length > 0 ? stripped : (payload.text ?? "");
+  const messageBody =
+    rawBody.trim().length === 0 && noTextBody ? noTextBody : rawBody;
 
   // Attribute to a known account when the sender has one.
   const [knownUser] = await db
@@ -550,6 +496,7 @@ export async function runInboundEmail(
           body: messageBody,
           channel: "email",
           moderationStatus: "approved",
+          providerEmailId: payload.providerEmailId ?? null,
         });
         // First agent reply stamps first_response_at (SLA, mirrors the
         // portal reply path).
@@ -707,7 +654,9 @@ export async function runInboundEmail(
   // 6a. Foreign sender → HOLD for moderation (req 5.2), UNLESS the master
   //     moderation switch is off (then it falls through and posts normally).
   //     Stored but excluded from the conversation thread until a moderator
-  //     approves it; notify moderators; do NOT touch SLA or ingest attachments.
+  //     approves it; notify moderators; do NOT touch SLA. Attachments are NOT
+  //     saved here either — the sender is unvetted — but the Resend email id is
+  //     kept on the message, and approveHeldMessage saves them then.
   if (relation === "foreign" && moderate) {
     await step.run("hold-message", async () =>
       db.insert(messages).values({
@@ -720,6 +669,8 @@ export async function runInboundEmail(
         channel: "email",
         moderationStatus: "held",
         heldReason: classification.reason ?? "foreign-domain",
+        // Kept so the files can be fetched if a moderator approves it.
+        providerEmailId: payload.providerEmailId ?? null,
       }),
     );
     await audit({
@@ -778,6 +729,7 @@ export async function runInboundEmail(
         body: messageBody,
         channel: "email",
         moderationStatus: "approved",
+        providerEmailId: payload.providerEmailId ?? null,
       })
       .returning({ id: messages.id }),
   );
@@ -946,6 +898,8 @@ const SUBJECT_MAX = 150;
 async function createTicketFromInbound(
   payload: NormalizedInboundEmail,
   appUrl: string,
+  /** Stands in for the body when the email carried files but no words. */
+  noTextBody: string | null,
 ): Promise<
   | {
       status: "created";
@@ -968,7 +922,10 @@ async function createTicketFromInbound(
   const stripped = stripQuotesAndSignatures(payload.text ?? "", {
     subject: payload.subject,
   });
-  const body = stripped.length > 0 ? stripped : (payload.text ?? "").trim();
+  const body =
+    stripped.length > 0
+      ? stripped
+      : (payload.text ?? "").trim() || (noTextBody ?? "");
   if (body.length === 0) {
     if (process.env.NODE_ENV !== "production") {
       console.info(`[process-inbound-email] empty body from ${fromEmail}, dropped`);
@@ -1106,6 +1063,7 @@ async function createTicketFromInbound(
         authorType: "customer",
         body,
         channel: "email",
+        providerEmailId: payload.providerEmailId ?? null,
       })
       .returning({ id: messages.id });
     return { ticketId: t.id, messageId: m.id };

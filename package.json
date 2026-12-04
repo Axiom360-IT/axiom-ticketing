@@ -63,6 +63,7 @@
     "db:add-technical-lead": "tsx --env-file=.env.local src/lib/db/add-technical-lead.ts",
     "db:add-email-template-overrides": "tsx --env-file=.env.local src/lib/db/add-email-template-overrides.ts",
     "db:add-email-threading": "tsx --env-file=.env.local src/lib/db/add-email-threading.ts",
+    "db:add-message-provider-email-id": "tsx --env-file=.env.local src/lib/db/add-message-provider-email-id.ts",
     "db:harden-audit": "tsx --env-file=.env.local src/lib/db/apply-audit-hardening.ts",
     "db:reset-for-production": "tsx --env-file=.env.local src/lib/db/reset-for-production.ts",
     "inngest:sync": "curl -sS -L --fail-with-body -X PUT \"${INNGEST_APP_URL:-https://support.axiom360.it}/api/inngest\" && echo",
