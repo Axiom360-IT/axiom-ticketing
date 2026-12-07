@@ -1,6 +1,5 @@
 import "server-only";
 import { eq } from "drizzle-orm";
-import { inngest } from "@/inngest/client";
 import { db } from "@/lib/db/client";
 import { attachments } from "@/lib/db/schema/attachments";
 import { messages } from "@/lib/db/schema/messages";
@@ -10,6 +9,7 @@ import {
   MAX_FILE_BYTES,
   sanitizeFilename,
 } from "@/lib/storage/mime";
+import { scanAttachmentDirect } from "@/lib/storage/scan-attachment-direct";
 import { attachmentStorageKey, uploadObject } from "@/lib/storage/upload";
 import {
   downloadInboundAttachment,
@@ -128,18 +128,12 @@ export async function ingestInboundAttachments(opts: {
         }
         outcome.saved += 1;
 
-        // The scan is a courtesy to customers (they only see a file once it is
-        // clean). The file itself is already stored and shown to staff, so a
-        // queue that is down or over its allowance must not throw it away — it
-        // stays "pending" until a scan runs.
-        try {
-          await inngest.send({
-            name: "attachment/uploaded",
-            data: { attachmentId: row.id },
-          });
-        } catch (err) {
-          console.error("[inbound-attachments] scan event not sent:", err);
-        }
+        // Customers only see a file once it is scanned clean. Scan it here and
+        // now (we are already off the request path: in the webhook's after() or
+        // an Inngest run). Never throws: if the scan fails the file stays
+        // "pending" — still stored, still shown to staff — and is handed to
+        // Inngest to retry.
+        await scanAttachmentDirect(row.id);
       } catch (err) {
         console.error("[inbound-attachments] attachment ingest failed:", err);
         skip("save-failed");

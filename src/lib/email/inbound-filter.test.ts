@@ -91,10 +91,54 @@ describe("shouldAcceptInbound — auto-replies and vacation responders", () => {
     ).toEqual({ accept: false, reason: "vacation-responder" });
   });
 
-  it("rejects X-Auto-Response-Suppress", () => {
+  it("ACCEPTS a normal Outlook email that carries X-Auto-Response-Suppress", () => {
+    // Outlook/Exchange put this on ordinary human mail to ask OTHER systems not
+    // to auto-reply. Reading it as "this is an auto-reply" dropped every email
+    // from one client for weeks. Exact header value seen on those emails.
     expect(
-      shouldAcceptInbound(fixture({ "X-Auto-Response-Suppress": "All" })),
-    ).toEqual({ accept: false, reason: "vacation-responder" });
+      shouldAcceptInbound(
+        fixture(
+          { "X-Auto-Response-Suppress": "DR, OOF, AutoReply" },
+          {
+            subject: "Printer on the 2nd floor is offline",
+            text: "Hi team, the printer near reception is offline again. Screenshot attached.",
+          },
+        ),
+      ),
+    ).toEqual({ accept: true });
+  });
+
+  it("still rejects an Exchange out-of-office that also carries that header", () => {
+    expect(
+      shouldAcceptInbound(
+        fixture(
+          { "X-Auto-Response-Suppress": "All", "Auto-Submitted": "auto-replied" },
+          { subject: "Automatic reply: Printer offline", text: "I'm away until Monday." },
+        ),
+      ),
+    ).toEqual({ accept: false, reason: "auto-submitted" });
+  });
+
+  it("rejects an auto-reply recognised only by its subject", () => {
+    for (const subject of [
+      "Automatic reply: Printer offline",
+      "Auto-Reply: your request",
+      "AutoReply: ticket",
+      "Out of Office: back Monday",
+      "Out of office reply: away",
+    ]) {
+      expect(
+        shouldAcceptInbound(fixture({}, { subject, text: "I'm away." })),
+      ).toEqual({ accept: false, reason: "vacation-responder" });
+    }
+  });
+
+  it("accepts a human subject that merely starts with 'Out of office'", () => {
+    expect(
+      shouldAcceptInbound(
+        fixture({}, { subject: "Out of office laptop won't start", text: "Please help." }),
+      ),
+    ).toEqual({ accept: true });
   });
 });
 

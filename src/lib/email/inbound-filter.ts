@@ -31,6 +31,10 @@ export type FilterReason =
 
 const BOUNCE_SUBJECT =
   /^(undeliverable|mail delivery|delivery status|failure notice|returned mail|mail returned)/i;
+// Only the prefix-with-colon forms mail clients generate, so a human subject
+// such as "Out of office laptop won't start" still gets through.
+const AUTO_REPLY_SUBJECT =
+  /^\s*(automatic reply|auto[- ]?reply|autoreply|out of office( reply)?)\s*:/i;
 
 export function shouldAcceptInbound(
   email: ParsedInbound,
@@ -51,12 +55,17 @@ export function shouldAcceptInbound(
     return { accept: false, reason: "auto-submitted" };
   }
 
-  // 2. Vendor-specific vacation-responder headers.
-  if (
-    headers.has("x-autoreply") ||
-    headers.has("x-autorespond") ||
-    headers.has("x-auto-response-suppress")
-  ) {
+  // 2. Vendor-specific vacation-responder headers, and the subject Outlook /
+  //    Exchange put on an out-of-office reply.
+  //    NOT `X-Auto-Response-Suppress`: that header is a sender asking OTHER
+  //    systems not to auto-reply to it, and Outlook/Exchange add it to ordinary
+  //    human email. Treating it as "this is an auto-reply" silently dropped
+  //    every email from such senders (55 from one client, 5 Nov – 2 Dec 2026).
+  //    A real Exchange auto-reply also carries `Auto-Submitted` (check 1).
+  if (headers.has("x-autoreply") || headers.has("x-autorespond")) {
+    return { accept: false, reason: "vacation-responder" };
+  }
+  if (AUTO_REPLY_SUBJECT.test(email.subject ?? "")) {
     return { accept: false, reason: "vacation-responder" };
   }
 

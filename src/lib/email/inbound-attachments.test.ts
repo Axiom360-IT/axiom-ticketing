@@ -2,7 +2,7 @@ import { getTableName } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // Nothing here opens a database, a bucket or a network connection: `db`, the
-// storage upload, the scan queue and the two Resend calls are all faked.
+// storage upload, the virus scan and the two Resend calls are all faked.
 // Local dev shares the production database, so a test that touched it for real
 // would be writing fake rows into prod.
 
@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   deletes: [] as string[],
   failNoteInsert: false,
   uploadObject: vi.fn(async () => {}),
-  send: vi.fn(async () => ({ ids: ["x"] })),
+  scan: vi.fn(async () => {}),
   list: vi.fn(),
   download: vi.fn(),
 }));
@@ -56,7 +56,9 @@ vi.mock("@/lib/db/client", () => ({
   },
 }));
 
-vi.mock("@/inngest/client", () => ({ inngest: { send: mocks.send } }));
+vi.mock("@/lib/storage/scan-attachment-direct", () => ({
+  scanAttachmentDirect: mocks.scan,
+}));
 
 vi.mock("@/lib/storage/upload", () => ({
   uploadObject: mocks.uploadObject,
@@ -102,7 +104,7 @@ beforeEach(() => {
   mocks.deletes.length = 0;
   mocks.failNoteInsert = false;
   mocks.uploadObject.mockReset().mockResolvedValue(undefined);
-  mocks.send.mockReset().mockResolvedValue({ ids: ["x"] });
+  mocks.scan.mockReset().mockResolvedValue(undefined);
   mocks.list.mockReset();
   mocks.download.mockReset();
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -121,7 +123,7 @@ describe("ingestInboundAttachments", () => {
     expect(mocks.list).not.toHaveBeenCalled();
   });
 
-  it("saves a screenshot onto the message and queues its scan", async () => {
+  it("saves a screenshot onto the message and scans it straight away", async () => {
     mocks.list.mockResolvedValue({ ok: true, items: [meta()] });
     mocks.download.mockResolvedValue({ ok: true, buffer: PNG });
 
@@ -137,10 +139,7 @@ describe("ingestInboundAttachments", () => {
       scanStatus: "pending",
     });
     expect(mocks.uploadObject).toHaveBeenCalledTimes(1);
-    expect(mocks.send).toHaveBeenCalledWith({
-      name: "attachment/uploaded",
-      data: { attachmentId: "att-1" },
-    });
+    expect(mocks.scan).toHaveBeenCalledWith("att-1");
     // Nothing went wrong, so staff get no note.
     expect(notes()).toEqual([]);
   });
@@ -212,21 +211,24 @@ describe("ingestInboundAttachments", () => {
     expect(r.saved).toBe(0);
     expect(r.skipped).toEqual([{ filename: "Screenshot.png", reason: "save-failed" }]);
     expect(mocks.deletes).toEqual(["attachments"]);
-    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.scan).not.toHaveBeenCalled();
   });
 
-  it("KEEPS a stored file when only the scan queue is unreachable", async () => {
-    // Used to delete the row here, throwing away a file that was already safely
-    // in the bucket because a third-party queue hiccuped.
-    mocks.list.mockResolvedValue({ ok: true, items: [meta()] });
+  it("scans only the files it actually saved", async () => {
+    mocks.list.mockResolvedValue({
+      ok: true,
+      items: [
+        meta({ filename: "IMG_0001.heic", contentType: "image/heic" }),
+        meta({ filename: "a.png" }),
+        meta({ filename: "b.png" }),
+      ],
+    });
     mocks.download.mockResolvedValue({ ok: true, buffer: PNG });
-    mocks.send.mockRejectedValue(new Error("inngest unreachable"));
 
     const r = await run();
 
-    expect(r).toEqual({ saved: 1, skipped: [], listFailed: null });
-    expect(mocks.deletes).toEqual([]);
-    expect(notes()).toEqual([]);
+    expect(r.saved).toBe(2);
+    expect(mocks.scan).toHaveBeenCalledTimes(2);
   });
 
   it("says so when the attachment list could not be fetched at all", async () => {

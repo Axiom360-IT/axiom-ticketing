@@ -5,6 +5,46 @@ entries go at the top; date them.
 
 ---
 
+## 2026-12-04 · Client emails were being dropped as "auto-replies"; scans no longer wait on Inngest
+
+**How it was found.** A read-only check of every email Resend still held (259,
+5 Nov – 4 Dec 2026) against our database, replaying our own decision code on
+each one that never became a ticket or reply.
+
+**1. Real email dropped as an auto-reply (the coordinator's "support email is
+not receiving the request").** `shouldAcceptInbound` treated the
+`X-Auto-Response-Suppress` header as a vacation responder. That header is a
+sender asking *other* systems not to auto-reply; Outlook/Exchange put it on
+ordinary human email. 65 genuine emails in that month were silently dropped —
+55 from one client (golfcanada.ca, every email they sent), plus 5 gmail.com,
+3 shopify.com, 2 hotmail.com. The rule dates from the first filter (8 May), so
+earlier losses are likely but past Resend's retention. Now the header is
+ignored; an Exchange out-of-office is still caught by its `Auto-Submitted`
+header, and an "Automatic reply:" / "Auto-Reply:" / "Out of Office:" subject
+prefix is now checked too (prefix + colon only, so "Out of office laptop won't
+start" still opens a ticket). Replaying the dropped emails through the fixed
+filter: all 65 accepted (61 new tickets, 4 replies threaded to existing ones).
+
+Also seen: 8 emails accepted by the filter but lost during the Inngest outage
+of 8–10 Nov (3 RocketCyber and 2 N-able alerts, 3 client emails) — the path
+that the 2026-11-10 change already moved off Inngest.
+
+None of the lost emails has been re-imported. Doing so would open weeks-old
+tickets and send each sender a confirmation, so that is the user's call.
+
+**2. Virus scans ran only on Inngest.** Left there on 2026-11-10; while the
+allowance was exhausted no scan ran, so every file from 10 Nov sat `pending`
+(233 by 4 Dec) — still visible to staff, never to customers or guest links,
+which only show `clean`. The scan body is now `runScanAttachment(id, step)`;
+uploads (`confirmUpload`, `guestConfirmUpload`) run it in-process via `after()`
+and emailed files run it inline (`scanAttachmentDirect`), with Inngest only as
+a fallback. Safe to run twice: a row that is no longer pending is a no-op.
+Settings had `virus_scan.enabled = false`, so a scan currently just marks the
+file `clean`. The 233 waiting files were scanned on 4 Dec with this same
+routine (user-approved one-off): all 233 clean, none left pending.
+
+---
+
 ## 2026-12-02 · Screenshots in support emails no longer disappear silently
 
 **Report.** The coordinator: support is not receiving the actual email request,

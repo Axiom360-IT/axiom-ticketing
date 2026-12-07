@@ -27,7 +27,8 @@ import {
   attachmentStorageKey,
   presignUploadUrl,
 } from "@/lib/storage/upload";
-import { inngest } from "@/inngest/client";
+import { after } from "next/server";
+import { scanAttachmentDirect } from "@/lib/storage/scan-attachment-direct";
 import { ForbiddenError, NotFoundError } from "@/lib/errors";
 import { loadTicketScope } from "@/lib/tickets/load";
 import { tickets } from "@/lib/db/schema/tickets";
@@ -281,12 +282,9 @@ export async function confirmUpload(
     })
     .where(eq(attachments.id, attachmentId));
 
-  // Hand off to scan-attachment for ClamAV (currently a stub that marks
-  // scan_status=clean — real scanner lands in M18).
-  await inngest.send({
-    name: "attachment/uploaded",
-    data: { attachmentId },
-  });
+  // Virus scan, run in-process once the response is sent (Inngest only as a
+  // fallback — see lib/storage/scan-attachment-direct.ts).
+  after(() => scanAttachmentDirect(attachmentId));
 
   await audit({
     actorId: user.id,
@@ -748,10 +746,8 @@ export async function guestConfirmUpload(
     .set({ uploadConfirmedAt: new Date() })
     .where(eq(attachments.id, args.attachmentId));
 
-  await inngest.send({
-    name: "attachment/uploaded",
-    data: { attachmentId: args.attachmentId },
-  });
+  const attachmentId = args.attachmentId;
+  after(() => scanAttachmentDirect(attachmentId));
 
   return { ok: true, status: "pending" };
 }
