@@ -36,3 +36,4 @@ export * from "./dashboard-layouts";
 export * from "./automation-rules";
 export * from "./email-delivery";
 export * from "./organization-notification-settings";
+export * from "./voice-calls";

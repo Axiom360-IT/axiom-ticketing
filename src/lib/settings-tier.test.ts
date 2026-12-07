@@ -44,6 +44,18 @@ const TECHNICAL: SettingKey[] = [
   "rules.drain_batch",
   "rules.event_retention_days",
   "rules.log_retention_days",
+  // The voice agent phones people and costs money per call.
+  "voice_agent.enabled",
+  "voice_agent.connections",
+  "voice_agent.call_roles",
+  "voice_agent.call_on_assignment",
+  "voice_agent.call_on_overdue",
+  "voice_agent.window_start_hour",
+  "voice_agent.window_end_hour",
+  "voice_agent.working_days_only",
+  "voice_agent.daily_cap",
+  "voice_agent.cooldown_minutes",
+  "voice_agent.max_call_seconds",
   "permissions.undelegable_display",
 ];
 

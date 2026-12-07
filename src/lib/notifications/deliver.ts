@@ -14,6 +14,7 @@ import { tickets } from "@/lib/db/schema/tickets";
 import { sendEmail } from "@/lib/email/send";
 import { sendSms } from "@/lib/sms/send";
 import { getSetting } from "@/lib/settings";
+import { dispatchVoiceCallsAfterResponse } from "@/lib/voice/triggers";
 import { TOGGLEABLE_EVENT_TYPES } from "./audience";
 import { mapLimit } from "./map-limit";
 import { isPermanentSendFailure } from "./permanent-failure";
@@ -356,9 +357,11 @@ export async function emitNotification(
 ): Promise<DeliveryResult> {
   let plan: PlannedDelivery;
   let recipientCount: number;
+  let recipientIds: string[] = [];
   try {
     const recipients = await resolveRecipients(data);
     recipientCount = recipients.length;
+    recipientIds = recipients.map((r) => r.id);
     if (recipients.length === 0) {
       return {
         via: "direct",
@@ -397,6 +400,9 @@ export async function emitNotification(
   }
 
   const done = await executePlan(plan, data.type);
+  // The voice agent (off unless switched on in Settings → Voice agent) may
+  // also phone the technician. Never throws and never waits on the provider.
+  await dispatchVoiceCallsAfterResponse(data, recipientIds);
   return { via: "direct", recipients: recipientCount, ...done };
 }
 

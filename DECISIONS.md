@@ -5,6 +5,133 @@ entries go at the top; date them.
 
 ---
 
+## 2026-12-08 · Voice agent: several connections with failover; Twilio is a line, not an agent
+
+**What was asked.** Do not list Twilio among the voice agents; add free options
+for testing; allow several providers, and the same one more than once, so that
+when one key or service does not work another is used.
+
+**Decisions, and why.**
+  * **Connections replace the single provider setting.** Two sections on the
+    tab: AI voice agents, and the Twilio phone line. This replaces the one
+    dropdown described in the entry below.
+  * **Order: voice agents, then Twilio.** A Twilio connection left switched on
+    is the last resort (a scripted message); switched off, it is only a line
+    for Ultravox to dial through.
+  * **A timeout never fails over.** A refusal means nothing rang; silence may
+    mean it is ringing now. "No answer" never triggers another call either.
+    Otherwise one alert could ring a person several times.
+  * **At most 4 attempts per call**, so a run of outages ends.
+  * **Ultravox added** (30 free minutes, official pricing page): it needs no
+    phone number of its own, only our Twilio line.
+  * Test calls raised from 5 to 10 an hour, to test connections one by one.
+  * The unreleased single-provider settings were removed rather than migrated;
+    they were never deployed.
+
+**Free for testing (as reported 2026-12-08; check before relying):** Ultravox
+30 min (official); Vapi and Retell about $10 credit and ElevenLabs about 15
+minutes (third-party reports); Bland is paid. A Pakistani number could not be
+confirmed as reachable for any of them.
+
+## 2026-12-08 · Voice agent: Twilio, Vapi, Retell, ElevenLabs and Bland in the provider list
+
+**What was asked.** Every common voice provider selectable on the tab,
+including Twilio (already used for SMS), with all keys entered there, under the
+Technical Lead; and instructions for the server encryption key.
+
+**Decisions, and why.**
+  * **Keys are stored per provider.** A single shared slot would have sent one
+    vendor's key (say the Twilio Auth Token) to another vendor's servers as soon
+    as the provider was switched.
+  * **Twilio is a scripted call** ("press 1 to acknowledge"), not a
+    conversation. A two-way AI conversation over Twilio alone needs an
+    always-on server, which a Vercel app does not have; the AI vendors provide
+    that part.
+  * **Twilio credentials for voice are entered on the tab**, separate from the
+    `TWILIO_*` environment variables that SMS keeps using.
+  * **Built from documentation, labelled as untried.** No live account was
+    available. The tab says so for every real provider, and switching provider
+    switches the agent off. The test call (rings only the person pressing it)
+    is the first real check.
+  * **The longest-call setting is not sent to Retell or ElevenLabs**; their
+    per-call override could not be confirmed (or needs enabling on the agent),
+    and a wrong field would fail every call. Set it on the agent there.
+  * `DATA_ENCRYPTION_KEY` cannot be entered in the app (it protects what the app
+    stores), so the tab shows how to set it in Vercel.
+
+**Open.** Live test per vendor, starting with whichever is chosen. ElevenLabs
+SIP-trunk numbers use a different endpoint and are not supported. Per-minute
+cost and call quality into Pakistan have not been compared.
+
+## 2026-12-07 · Voice agent: a settings panel, encrypted keys, safeguards and a call log — vendor-neutral
+
+**What was asked.** The AI voice agent will phone technicians about new
+assignments and overdue tickets. The owner wants to finish everything first, so
+that putting the provider's key and number into a Super Admin panel is the only
+step left.
+
+**What was built.** Settings → **Voice agent** tab; encrypted key storage; a
+pure safeguard function in front of every call; a `voice_calls` log; a signed
+webhook that records the result; an internal ticket note of what the technician
+said; the two triggers (`ticket.assigned`, `sla.breached`) hooked into
+`emitNotification`. Full description: README §25.2.
+
+**Vendor-neutral on purpose.** No provider has been chosen (the costing talk is
+still to come), and each vendor's API differs. Everything that is the same for
+every vendor is built and tested against a built-in `simulated` provider that
+dials nobody. A real vendor is one adapter file; nothing else changes.
+**No real call can be placed yet** — only the simulated one exists.
+*(Superseded by 2026-12-08, which added the vendor adapters.)*
+
+**Decisions, and why.**
+  * **Technical tier, no new permission.** It phones people and costs money per
+    call, the same class as rate limits and the virus scanner. The Technical
+    Lead holds `settings.technical.*`; a Super Admin gets it only if delegated.
+    Access is by permission, never by email address.
+  * **Keys encrypted, outside the settings registry.** The provider key and
+    webhook secret are AES-256-GCM encrypted (`DATA_ENCRYPTION_KEY`) in their
+    own `settings` rows under keys that are not in `SETTING_SCHEMAS`, so the
+    settings page, `updateSetting` and the MCP tools can never read or
+    overwrite them. `lib/crypto.ts` had no callers and said it was reserved
+    for exactly this. Write-only in the UI: "saved, ending 1234", never shown.
+    With no `DATA_ENCRYPTION_KEY` saving is refused, never stored plain.
+  * **A spoken update is an INTERNAL note, not a resolution note.** A message
+    flagged `isResolutionNote` is shown to the customer. A machine's
+    transcription of a phone call must not reach a customer without a person
+    reading it first, so it is written as a staff-only note by "Voice agent"
+    (`authorType = system`, which also stops the rule engine reacting). Staff
+    can promote it. The original plan said "record it as a resolution note";
+    this is the safe reading of it.
+  * **Cautious by default.** Off; each trigger its own switch; technicians only;
+    working hours; 20 calls per 24 h; 2 h cooldown per person per ticket;
+    strict E.164 numbers (a number without a country code is refused, not
+    guessed); at most 5 people per event; 5 test calls an hour. Switching it
+    on is refused until the setup is complete.
+  * **Never throws, never waits.** It runs inside the notification flow, after
+    the response where there is one, so a provider that is slow or down cannot
+    delay or break "ticket assigned to you".
+  * **A call is recorded BEFORE it is placed**, so a crash after the provider
+    accepted it still leaves a trace and still counts against the cap.
+
+**Deploy.** The new table (`add-voice-calls`) is created in the production
+build, before traffic. Nothing is switched on by it. Before keys can be saved,
+`DATA_ENCRYPTION_KEY` must be set in the deployment (nothing used it until now,
+so it may not be), and the Technical Lead role must be installed in production
+(`docs/permission-tiers.md` called it "implemented, not yet installed" on
+2026-10-27). The panel reports a missing encryption key plainly.
+*(Checked 2026-12-08: the role is installed in production and the owner's
+account holds it.)*
+
+**Open.** (1) The real provider adapter. (2) Transcript retention: transcripts
+are stored, capped at 20,000 characters, with no purge. (3) When the calling
+window is closed the call is skipped and logged, not queued for later.
+(4) Staff must have a phone number saved in international format (`+…`) to be
+called; the SMS code tolerates a missing "+", this deliberately does not.
+(5) Nothing was exercised against a real provider, phone, or database — only
+tests with fakes, plus a compile-only build.
+
+---
+
 ## 2026-12-04 · Client emails were being dropped as "auto-replies"; scans no longer wait on Inngest
 
 **How it was found.** A read-only check of every email Resend still held (259,

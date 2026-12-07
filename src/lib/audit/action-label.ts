@@ -58,6 +58,13 @@ const ACTION_LABELS: Record<string, string> = {
   // Settings
   "settings.update": "Updated settings",
   "setting.update": "Updated a setting",
+  // Voice agent
+  "voice_agent.settings_update": "Changed the voice agent settings",
+  "voice_agent.connection_save": "Saved a voice agent connection",
+  "voice_agent.connection_remove": "Removed a voice agent connection",
+  "voice_agent.connection_reorder": "Reordered the voice agent connections",
+  "voice_call.place": "Voice agent placed a call",
+  "voice_call.result": "Voice agent call finished",
   // Tickets
   "ticket.create": "Created a ticket",
   "ticket.create_on_behalf": "Created a ticket on behalf of a customer",
@@ -152,6 +159,9 @@ export const AUDIT_CATEGORY_LABEL: Record<AuditCategory, string> = {
 
 // Explicit overrides where the domain prefix alone would mis-categorise.
 const SECURITY_ACTIONS = new Set([
+  // A provider key changing hands is a security event, not routine config.
+  "voice_agent.connection_save",
+  "voice_agent.connection_remove",
   "user.login",
   "user.login_denied",
   "user.logout",
@@ -176,6 +186,8 @@ const BILLING_ACTIONS = new Set([
 const CONFIG_ACTIONS = new Set([
   "settings.update",
   "setting.update",
+  "voice_agent.settings_update",
+  "voice_agent.connection_reorder",
   "holiday.upsert",
   "holiday.remove",
   "organization.create",
@@ -196,6 +208,8 @@ const CONFIG_ACTIONS = new Set([
   "vendor.delete",
 ]);
 const SYSTEM_ACTIONS = new Set([
+  "voice_call.place",
+  "voice_call.result",
   "attachment.confirm",
   "attachment.scan",
   "attachment.quarantine",

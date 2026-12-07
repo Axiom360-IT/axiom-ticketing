@@ -93,7 +93,7 @@ Defined in `.env.example`. All are read at runtime; missing values are logged lo
 |---|---|---|
 | DB | `DATABASE_URL` | Neon Postgres connection string |
 | Auth | `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` | Better Auth signing + canonical URL. `BETTER_AUTH_URL` is the **base URL Better Auth uses to construct every email link** (magic-link verification, password-reset return). When unset, `lib/auth/index.ts:resolveBaseURL()` falls back to `NEXT_PUBLIC_APP_URL`; if both are missing in production, auth init throws. Without this configured properly, magic-link emails go out pointing at `http://localhost:3000`. |
-| Crypto | `DATA_ENCRYPTION_KEY` | base64 32 bytes; AES-256-GCM envelope key for `lib/crypto.ts` |
+| Crypto | `DATA_ENCRYPTION_KEY` | base64 32 bytes; AES-256-GCM envelope key for `lib/crypto.ts`. Encrypts the **voice agent's provider keys** (§25.2, which has the setup steps) — without it those cannot be saved (the panel says so), never stored in plain text |
 | Tokens | `GUEST_TOKEN_SECRET`, `CSAT_TOKEN_SECRET`, `IMPERSONATION_TOKEN_SECRET` | HMAC keys for guest-ticket URLs, one-click CSAT, signed impersonation cookie |
 | Object storage | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | Cloudflare R2 attachments + avatars |
 | Email | `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET`, `RESEND_FROM_EMAIL`, `RESEND_FROM_NAME` | Outbound + inbound webhooks (env vars override the DB settings) |
@@ -141,6 +141,7 @@ Every table is declared here and re-exported from `schema/index.ts`. Column name
 | `webhooks.ts` | `processed_webhook_events` | `(provider, event_id)` idempotency log; receivedAt index for cleanup |
 | `failed-notifications.ts` | `failed_notifications` | Dead-letter queue after Inngest retries are exhausted |
 | `holidays.ts` | `holidays` | Admin-editable; SLA computation skips these for priorities with `respect_business_hours = true` |
+| `voice-calls.ts` | `voice_calls` | Migration `add-voice-calls` (deploy manifest). One row per attempt by the voice agent to phone someone — placed, failed, or refused by a safeguard (`status = blocked`, with `blocked_reason`). The daily cap and per-person cooldown count against it; the Voice agent tab lists the latest. Holds a short `summary` and a capped `transcript` of what the technician said, never a key (§25.2) |
 
 ### 5.2 Migrations
 
@@ -216,6 +217,7 @@ The App Router tree is split into two route groups: `(admin)` and `(public)`. Th
 - `audit/export/route.ts` — CSV is a streamed, unbounded `ReadableStream` (bypasses the shared export lib); XLSX/PDF route through it (gated by `audit.export`); filters mirror the dashboard UI
 - `reports/export/route.ts` — ticket health + procurement spend summary (gated by `reports.export`)
 - `tickets/export/route.ts`, `organizations/export/route.ts`, `roles/export/route.ts`, `users/export/route.ts`, `procurement/export/route.ts` — CSV/XLSX/PDF exports (§16) gated respectively by `tickets.export`, `organizations.view`, `roles.view`, `users.view`, `procurement.export`; `tickets` caps at 5000 rows, `users` at 10000
+- `voice/webhook/route.ts` — where the voice provider reports a call's result (§25.2). Public, so nothing is believed until the signature verifies; rate-limited only AFTER it does
 - `mcp/route.ts` — MCP server endpoint (§23); GET/POST/DELETE via `WebStandardStreamableHTTPServerTransport`, authenticated by an `mcp_tokens` Bearer token instead of a session cookie
 
 ### 6.4 Customer reconciliation hook
@@ -279,10 +281,11 @@ Next.js 16 renamed the `middleware.ts` convention to `proxy.ts`. Two responsibil
 | `users/invite-status.ts` + `users/provision.ts` | `computeInviteStatus` derives `active`/`provisioning`/`invited`/`invite_expired`/`invite_failed` from `users.provisioned_at`/`invited_at`/`invite_expires_at`/`invite_accepted_at`/`invite_send_failed_at`. `provision.ts` holds three primitives: `provisionUser` (the synchronous `users`+`accounts`+roles insert `createUser`/`createUserViaMcp` use, immediately setting `provisionedAt`), `createCustomerImportStubs` (bulk-import's synchronous half — one bare `users` row per row, `onConflictDoNothing` on email for race safety, `provisionedAt` left null), and `finishCustomerProvisioning` (bulk-import's async half, called from the Inngest batch processor — grants roles, creates `accounts`, sets `provisionedAt` on an already-existing stub) |
 | `utils.ts` | `cn(...)` (clsx + tailwind-merge) |
 | `work-logs/queries.ts` | Cross-ticket read queries backing the `/admin/work-log` timesheet: `listWorkLogs`, `listLoggableTickets`, `listUserCollaboratorTicketIds`, `listOrganizationsForFilter` — scoped to the caller's own entries unless they hold `worklog.view_all` |
+| `voice/` | The voice agent (§25.2): `constants.ts` / `provider-info.ts` / `connections.ts` (client-safe ids, what each provider needs, the connection model and calling order), `guard.ts` (the pure safeguards in front of every call), `config.ts` (settings with cautious defaults + readiness), `secrets.ts` (encrypted key storage), `providers/` (adapter interface; `vapi`, `retell`, `elevenlabs`, `ultravox`, `bland`, `twilio` and `simulated` adapters), `place-call.ts` (`requestVoiceCall` — never throws), `handle-webhook.ts` (authenticate + apply a result), `triggers.ts` (which notifications ring someone) |
 
 ### 7.1 Tests under `lib/`
 
-Pure-logic modules ship with co-located vitest files: `crypto.test.ts`, `sla-compute.test.ts`, `tokens.test.ts`, `messages/sanitize` (covered indirectly), `storage/magic-bytes.test.ts`, `storage/mime.test.ts`, `storage/virus-scan.test.ts`, `storage/scan-attachment-direct.test.ts`, `email/inbound-filter.test.ts`, `email/inbound-payload.test.ts`, `email/fetch-inbound.test.ts`, `email/inbound-attachments.test.ts`, `email/webhook-signature.test.ts`, `email/auth-results.test.ts` (9 sender-auth regression cases), `auth/can.test.ts`, `billing/outcome.test.ts`, `customer-import/domain-guess.test.ts`. Coverage thresholds (vitest) are 50% lines/functions/statements, 40% branches.
+Pure-logic modules ship with co-located vitest files: `crypto.test.ts`, `sla-compute.test.ts`, `tokens.test.ts`, `messages/sanitize` (covered indirectly), `storage/magic-bytes.test.ts`, `storage/mime.test.ts`, `storage/virus-scan.test.ts`, `voice/*.test.ts` (guard, config, encrypted secrets, every provider, `place-call`, webhook handling, triggers), `notifications/deliver-voice.test.ts`, `storage/scan-attachment-direct.test.ts`, `email/inbound-filter.test.ts`, `email/inbound-payload.test.ts`, `email/fetch-inbound.test.ts`, `email/inbound-attachments.test.ts`, `email/webhook-signature.test.ts`, `email/auth-results.test.ts` (9 sender-auth regression cases), `auth/can.test.ts`, `billing/outcome.test.ts`, `customer-import/domain-guess.test.ts`. Coverage thresholds (vitest) are 50% lines/functions/statements, 40% branches.
 
 ---
 
@@ -485,6 +488,8 @@ Server Action ── emitNotification(payload) ──▶ resolve recipients ─�
 Producers call `emitNotification` with a `type: NotificationEventType` and optional `email` / `sms` / `inApp` payloads. It resolves recipients from explicit ids + role broadcasts, loads `notification_preferences` per (user, event_type), and gates the email/SMS legs by the user's preferences (defaults: both on) — that decision is the pure function `planDelivery` (`lib/notifications/plan.ts`, unit-tested), shared with the Inngest fallback. The in-app insert happens whenever the registry has an entry for that event type. **Sending does not depend on Inngest** (since 2026-11-10): each email/SMS is retried up to 3 times in-process (not for permanent failures such as a bad key or invalid address) and a send that still fails is recorded in `failed_notifications` (`inngest_event_id` = `direct:<uuid>`) and logged; it is never replayed, because the other recipients' copies have already gone out. Only a failure *before* anything was sent (e.g. a database blip) hands the whole event to Inngest.
 
 **Per-organization mutes.** An admin can switch off any event, per channel, for one organization (organization page → *Notification settings*; table `organization_notification_settings`, default all on). The organization is that of the ticket the notification is about, so customer-facing events mute the org's customers and staff-facing events mute staff about that org's tickets. It only subtracts (a person's own preference still applies), fails open if the lookup errors, and does not cover direct emails such as the ticket-received confirmation. See `DECISIONS.md` 2026-11-10.
+
+**Voice calls.** After a notification is sent, `emitNotification` hands the people it just notified to `dispatchVoiceCallsAfterResponse` (`lib/voice/triggers.ts`). Only two event types can ring anyone — `ticket.assigned` and `sla.breached` — and only if the voice agent is on, that trigger is switched on, and every safeguard in `lib/voice/guard.ts` passes (§25.2). It runs after the response (or inline from a background job), never throws, and never waits on the provider, so it cannot slow or break a notification.
 
 In-app rendering happens at READ time — the DB stores `titleKey`/`bodyKey` + JSON args so the user's current locale wins regardless of when the notification was created.
 
@@ -716,6 +721,7 @@ Categories:
 - **Rate limits:** `rate_limits.{public_submit, login, password_reset, guest_portal, authenticated.*}` — separate keys for each authenticated bucket
 - **File uploads:** `file_upload.max_size_bytes`, `file_upload.allowed_mime_types` — ⚠️ `allowed_mime_types` is currently **not read by anything**: the actual upload gate is the hardcoded `ALLOWED_MIME_TYPES` set in `lib/storage/mime.ts` (`isAllowedMimeType`), and `getAttachmentLimits` only resolves the size/count keys. Editing this setting has no effect today. See DECISIONS.md 2026-09-03
 - **Virus scanning:** `virus_scan.{enabled, provider, endpoint}` — provider is `disabled` | `eicar` | `clamav-rest`. Uploads are scanned in-process right after confirm (`lib/storage/scan-attachment-direct.ts`), Inngest only as a fallback
+- **Voice agent (technical tier, own tab):** `voice_agent.{enabled, connections, call_roles, call_on_assignment, call_on_overdue, window_start_hour, window_end_hour, working_days_only, daily_cap, cooldown_minutes, max_call_seconds}` — all off/cautious by default; see §25.2. The providers' API keys and webhook secrets are **not** settings keys
 - **Branding:** atomic `branding` object (`brandName`, `brandAccent`, `accentColor`, `gradientPreset`) — must move together
 
 `updateSetting` requires re-auth freshness, audits before/after, and `revalidatePath`s any pages that read the changed key. Ticket categories and types (§5.1) are admin-managed but live in their own tables/pages (`/admin/categories`, `/admin/types`), not in this key/value store.
@@ -732,6 +738,42 @@ Every email's text already lives as named i18n keys under `emails.<templateKey>`
 - **Locale** — keyed by locale; English-only at MVP, so the editor reads/writes `en` rows.
 
 ---
+
+### 25.2 Voice agent (Settings → **Voice agent** tab)
+
+The agent that phones technicians about a new assignment or an overdue ticket and records the result on the ticket. **None of the vendor connections has been run against a live account**: each is built from the vendor's documentation and tested with faked requests, so a test call is the first real proof.
+
+**Connections.** The tab has two lists, saved in `voice_agent.connections` (at most 10): **AI voice agents**, and the **phone line (Twilio)**, which is not an agent. A connection is one account at one vendor (name, ids, its own keys, on/off), and the same vendor can be added more than once.
+
+| Provider | Needs, on the connection | Done on the vendor's side | Results proven by | Trying it (vendors change this) |
+|---|---|---|---|---|
+| `vapi` | Private key, assistant ID, phone number ID, a webhook secret you make up | Nothing for results (address and secret go with each call) | `X-Vapi-Secret` header | Reported $10 credit; free numbers cannot dial out |
+| `retell` | API key with the webhook badge, agent ID, Retell number | Register the webhook URL; set max call length on the agent; allow the destination country | `x-retell-signature` (API key) | Reported $10 credit |
+| `elevenlabs` | API key, agent ID, agent phone number ID (Twilio-connected), webhook secret | Create the post-call webhook (transcription + initiation failure); set max length on the agent | `ElevenLabs-Signature` | Reported ~15 free minutes, non-commercial |
+| `ultravox` | API key, a webhook secret you make up, **and a complete Twilio connection** to dial through | Nothing expected (see below) | `X-Ultravox-Webhook-Signature` | 30 free minutes |
+| `bland` | API key, webhook signing secret; agent ID and number optional | Nothing for the address | `X-Webhook-Signature` | Paid per minute |
+| `twilio` (phone line) | Account SID, Auth Token, Twilio number | Allow the destination country (Voice geo permissions) | `X-Twilio-Signature` (Auth Token) | Trial: verified numbers only |
+| `simulated` | Any webhook secret | Nothing | HMAC in `x-voice-signature` | Dials nobody |
+
+On its own a Twilio connection is a **scripted** call ("press 1 to acknowledge"). AI agents get `callee_name`, `ticket_number`, `ticket_subject`, `call_reason` and `opening_line` as variables for their prompt; Ultravox and Bland (without an agent ID) are given a short built-in script. Ultravox's result signature on per-call callbacks is not documented; we assume it matches their webhooks. If calls stay "Calling", add a webhook in Ultravox (event `call.ended`) with the connection's URL and secret.
+
+**Failover.** The complete, switched-on connections are tried in order — voice agents top to bottom, then phone lines — at most 4 per call. A refusal or an unreachable vendor moves to the next. A **timeout does not**: the vendor may already be dialling, and another would ring the person twice. Nothing after a call is accepted (including "no answer") starts a second one. The call log shows which connection took it and what refused first. One call is one `voice_calls` row, whatever the number of attempts.
+
+Another vendor = one adapter in `lib/voice/providers/`, an id in `VOICE_PROVIDER_IDS` and an entry in `PROVIDER_INFO` (its kind, which fields it shows, which secret verifies it).
+
+**Server setup, once.** Keys cannot be saved until `DATA_ENCRYPTION_KEY` exists: generate it with `openssl rand -base64 32`, add it in Vercel → Settings → Environment Variables (Production), redeploy, and keep a copy in a password manager. Changing it later makes the saved keys unreadable (paste them again). A developer machine on the same database must use the same value. The tab shows these steps too.
+
+**Who can open it.** Technical tier — `settings.technical.view` to look, `settings.technical.update` to change (§12; the Technical Lead holds both, a Super Admin only if delegated). Access follows the permission, never an email address. Every action is behind the same three gates as `updateSetting`: the permission, a fresh password confirmation, and the settings rate limit.
+
+**Where the keys live.** One set **per connection**, so a key saved for one vendor or account is never sent to another. Each is stored encrypted (AES-256-GCM, `DATA_ENCRYPTION_KEY`) in its own `settings` row (`voice_agent.secret.<provider>.<connection id>.api_key` / `.webhook_secret`) under keys that are deliberately **not** in `SETTING_SCHEMAS`. So `loadSettingsSnapshot` never returns them, `updateSetting` cannot overwrite them, and the MCP tools cannot reach them. The panel is told only "saved, ending 1234"; a key is typed in, never shown again, replaced by pasting a new one, and deleted with its connection. If `DATA_ENCRYPTION_KEY` is missing, saving is refused — never stored plain. Audit entries name which key changed, never its value.
+
+**Safeguards** (`lib/voice/guard.ts`, one pure function): off by default; each trigger its own switch; only the chosen roles are ever phoned; a number must be strict E.164 (`+14165550123`) — a number without a country code is refused, not guessed; calling hours in the business-hours time zone (weekdays only by default; end hour exclusive; overnight windows supported; start = end is an empty window); a cap on calls in any 24 hours across everyone (0 = none); a cooldown before the same person is called about the same ticket again; at most 5 people per event; test calls limited to 10 an hour per person. Refusals worth explaining (no number, outside hours, cap, cooldown) are logged as `blocked` rows; the silent ones (agent off, wrong role) write nothing, so a notification never floods the log.
+
+**Test calls** ring only the person who pressed the button — either one connection ("Test this one", even if it is switched off) or the whole chain. They work before the agent is switched on, ignore hours and triggers, and do not count toward the cap or cooldown.
+
+**What a result does.** Each connection has its own address, `/api/voice/webhook?c=<id>`. The route checks the request that connection's way (unknown connection → 404; no secret saved → 503, never "accept unsigned"), then rate-limits, then records the outcome on the `voice_calls` row (a call settles once; repeats and late contradictions are ignored; a failed apply releases the idempotency marker so the provider's retry is not waved through). Twilio is answered in TwiML, because it reads our reply to the caller. A completed call writes **an internal note** on the ticket from "Voice agent" (`authorType = system`, so the automation engine ignores it). It is deliberately **not** a resolution note: a resolution note is shown to the customer, and a machine's transcription of a phone call must not reach a customer unread. Staff can promote it. Removing a connection means results still in flight for it are refused.
+
+**Not built / open.** A live test of any vendor. Transcript retention (stored, capped at 20,000 characters; no purge). Calls are not queued for later when the window is closed — the call is skipped and logged. A call whose result never arrives stays "Calling". Retell calls are recorded from `call_ended`, so their note is the transcript, not Retell's later summary. See DECISIONS.md 2026-12-08.
 
 ## 26. i18n
 

@@ -19,6 +19,8 @@ import {
 import { SlaTargetsForm } from "@/components/settings/sla-form";
 import { RoleChecklistForm } from "@/components/settings/role-checklist-form";
 import { StringListForm } from "@/components/settings/string-list-form";
+import { VoiceAgentPanel } from "@/components/settings/voice-agent-panel";
+import { loadVoiceAgentPanel } from "@/app/actions/voice-agent";
 import { loadSettingsSnapshot } from "@/app/actions/settings";
 import { db } from "@/lib/db/client";
 import { roles } from "@/lib/db/schema/rbac";
@@ -55,6 +57,7 @@ const SETTINGS_TABS = [
   "security",
   "branding",
   "email-templates",
+  "voice-agent",
 ] as const;
 type SettingsTab = (typeof SETTINGS_TABS)[number];
 
@@ -69,6 +72,7 @@ const TAB_LABEL_KEY = {
   security: "tabSecurity",
   branding: "tabBranding",
   "email-templates": "tabEmailTemplates",
+  "voice-agent": "tabVoiceAgent",
 } as const satisfies Record<SettingsTab, string>;
 
 const TAB_TIER: Record<SettingsTab, "business" | "technical" | "mixed"> = {
@@ -79,6 +83,8 @@ const TAB_TIER: Record<SettingsTab, "business" | "technical" | "mixed"> = {
   security: "technical",
   branding: "business",
   "email-templates": "business",
+  // Phones people and costs money per call; holds a provider key. Technical.
+  "voice-agent": "technical",
 };
 
 function num(v: unknown, fallback: number): number {
@@ -170,6 +176,11 @@ export default async function SettingsPage({
   // Current logo (signed URL) for the branding tab's uploader.
   const brandingLogoUrl =
     tab === "branding" ? ((await loadBranding()).logoUrl ?? null) : null;
+
+  // Voice agent panel, loaded only for its own tab. The action re-checks the
+  // technical-view permission itself; this tab being listed is presentation.
+  const voiceAgentPanel =
+    tab === "voice-agent" ? await loadVoiceAgentPanel() : null;
 
   const t = await getTranslations("settings.page");
   const tBh = await getTranslations("settings.businessHours");
@@ -765,6 +776,10 @@ export default async function SettingsPage({
             </div>
           </CardContent>
         </Card>
+      ) : null}
+      {/* ── Voice agent ────────────────────────────────────────────── */}
+      {tab === "voice-agent" && voiceAgentPanel ? (
+        <VoiceAgentPanel panel={voiceAgentPanel} />
       ) : null}
       {tab === "email-templates" && emailTemplates ? (
         <div className="space-y-4">

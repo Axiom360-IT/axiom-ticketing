@@ -111,6 +111,17 @@ export const DEPLOY_MIGRATIONS: readonly DeployMigration[] = [
                              WHERE table_name = 'messages' AND column_name = 'provider_email_id')`,
   },
   {
+    // A brand-new table: nothing existing is touched, and no running code reads
+    // it until the Voice agent is switched on, so ordering against the new code
+    // is not critical. Created in the build like every other.
+    id: "add-voice-calls",
+    description: "voice_calls: the log of every attempt by the voice agent to phone someone",
+    appliedProbe: `
+      SELECT 1 WHERE EXISTS (SELECT 1 FROM information_schema.columns
+                             WHERE table_schema = 'public' AND table_name = 'voice_calls'
+                               AND column_name = 'connection_id')`,
+  },
+  {
     // Copies the new technical permissions onto every role that already holds
     // settings.*, so splitting the permission changes nobody's access. A
     // plain INSERT … ON CONFLICT DO NOTHING: no probe, no lock, and cheap

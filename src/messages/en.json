@@ -1590,7 +1590,8 @@
       "tabEmail": "Email",
       "tabSecurity": "Security",
       "tabBranding": "Branding",
-      "tabEmailTemplates": "Email templates"
+      "tabEmailTemplates": "Email templates",
+      "tabVoiceAgent": "Voice agent"
     },
     "billing": {
       "title": "Accountant notifications",
@@ -1841,6 +1842,134 @@
       "hint": "Hidden shows nothing at all — no row, no count — so nobody asks for what they cannot see. Locked shows it greyed out, with who to ask.",
       "hidden": "Hide it completely",
       "locked": "Show it, greyed out"
+    },
+    "voiceAgent": {
+      "title": "Voice agent",
+      "subtitle": "The AI agent that phones technicians about new assignments and overdue tickets, and records what they say on the ticket. Nothing is switched on until you do it here.",
+      "readOnly": "You can view these settings but not change them.",
+      "status": {
+        "ready": "Setup complete — ready to place calls.",
+        "notReady": "Not ready yet. Still needed:",
+        "on": "The voice agent is ON.",
+        "off": "The voice agent is OFF — it will not call anyone.",
+        "calls24h": "{count} calls placed in the last 24 hours.",
+        "simulatedFirst": "The simulated connection is first in line, so nobody will actually be phoned.",
+        "order": "Voice agents are tried from the top, then the Twilio line. If one refuses the call, the next is tried (at most {count} per call)."
+      },
+      "missing": {
+        "encryptionKey": "the server encryption key (see below)",
+        "connection": "at least one connection that is complete and switched on"
+      },
+      "encryptionKey": {
+        "title": "Server encryption key (DATA_ENCRYPTION_KEY)",
+        "ok": "Set. Keys saved on this page are encrypted with it.",
+        "missing": "Not set, so no key can be saved yet. It is the one value that is not entered here: it goes into the hosting settings, once.",
+        "how": "How to set it",
+        "step1": "Generate a value in a terminal:",
+        "step2": "In Vercel, open the project, then Settings, Environment Variables. Add DATA_ENCRYPTION_KEY with that value for Production, and redeploy.",
+        "step3": "Keep a copy in a password manager. If it is ever changed, the saved keys stop working and must be pasted again.",
+        "step4": "A developer machine that uses the same database must use the same value."
+      },
+      "rules": {
+        "title": "When and who it calls",
+        "enabledLabel": "Switch the voice agent on",
+        "enabledHint": "Off by default. It needs at least one complete connection that is switched on.",
+        "onAssignment": "Call a technician when a ticket is assigned to them",
+        "onOverdue": "Call when a ticket goes overdue (SLA breached)",
+        "rolesLabel": "Who it may call",
+        "rolesHint": "Anyone not in these roles is never phoned.",
+        "windowLabel": "Calling hours",
+        "windowTo": "to",
+        "windowHint": "In {timeZone}. The end hour is not included; 24 means midnight.",
+        "workingDaysOnly": "Only on working days",
+        "dailyCapLabel": "Most calls in any 24 hours",
+        "dailyCapHint": "Across everyone. 0 stops all calls.",
+        "cooldownLabel": "Wait before calling again about the same ticket",
+        "cooldownHint": "In minutes.",
+        "maxCallLabel": "Longest call",
+        "maxCallHint": "In seconds."
+      },
+      "save": "Save settings",
+      "saved": "Saved.",
+      "test": {
+        "title": "Test call",
+        "description": "Calls your own phone the way a real alert would: each connection in order until one accepts. Limited to a few an hour.",
+        "button": "Test the whole chain",
+        "yourNumber": "Your number ends in {last4}.",
+        "noNumber": "Your account has no phone number yet — add one to your profile first.",
+        "needsSetup": "Finish the setup above first."
+      },
+      "recent": {
+        "title": "Recent calls",
+        "empty": "No calls yet.",
+        "when": "When (UTC)",
+        "why": "Why",
+        "who": "Who",
+        "ticket": "Ticket",
+        "result": "Result",
+        "via": "Through",
+        "refusedFirst": "Refused first: {note}"
+      },
+      "reasons": {
+        "new_assignment": "New assignment",
+        "overdue": "Overdue ticket",
+        "test": "Test call",
+        "manual": "Manual"
+      },
+      "statuses": {
+        "queued": "Queued",
+        "dialing": "Calling",
+        "completed": "Completed",
+        "no_answer": "No answer",
+        "failed": "Failed",
+        "blocked": "Not placed"
+      },
+      "blocked": {
+        "no_phone": "no phone number saved",
+        "invalid_phone": "phone number not in international format",
+        "outside_hours": "outside calling hours",
+        "daily_cap": "daily limit reached",
+        "cooldown": "called about this ticket recently",
+        "test_rate": "too many test calls"
+      },
+      "connections": {
+        "agent": {
+          "title": "AI voice agents",
+          "description": "The services that hold a conversation. Add as many as you like, including the same one twice with a different key.",
+          "empty": "No voice agent added yet.",
+          "add": "Add voice agent"
+        },
+        "phone": {
+          "title": "Phone line (Twilio)",
+          "description": "Twilio is a phone line, not an AI agent. Ultravox dials through it, and if no voice agent can place a call, Twilio rings and reads a short message. Untick the box below to keep it for dialling only.",
+          "empty": "No phone line added yet.",
+          "add": "Add Twilio line"
+        },
+        "providerLabel": "Provider",
+        "freeTesting": "Trying it: {info} Check their pricing page.",
+        "newTitle": "New {provider} connection",
+        "details": "Settings and keys",
+        "nameLabel": "Name (to tell connections apart)",
+        "enabledLabel": "Use this connection for calls",
+        "savedEnding": "Saved, ending {last4}",
+        "notSaved": "Not saved yet",
+        "keepPlaceholder": "Leave blank to keep the saved one",
+        "pastePlaceholder": "Paste here",
+        "webhookUrlLabel": "Webhook URL for this connection",
+        "untested": "This kind of connection has not been tried with a live account yet. Test it before relying on it.",
+        "ready": "Ready",
+        "incomplete": "Incomplete",
+        "off": "Switched off",
+        "needs": "Still needs: {list}",
+        "needsPhoneLine": "a complete Twilio line",
+        "moveUp": "Try {name} earlier",
+        "moveDown": "Try {name} later",
+        "save": "Save connection",
+        "cancel": "Cancel",
+        "test": "Test this one",
+        "remove": "Remove",
+        "confirmRemove": "Remove it and its keys?"
+      }
     }
   },
   "audit": {

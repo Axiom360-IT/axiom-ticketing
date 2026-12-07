@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ACCENT_KEYS, GRADIENT_KEYS } from "./branding/presets";
+import { voiceConnectionsSchema } from "./voice/connections";
 
 // Single source of truth for every settings key the UI is allowed to touch.
 // Each key maps to a Zod schema; the action layer validates the incoming
@@ -254,6 +255,31 @@ export const SETTING_SCHEMAS = {
       "Must be empty or start with http(s)://",
     ),
 
+  // ── Voice agent ────────────────────────────────────────────────────
+  // The AI agent that phones technicians. Everything here is NON-secret; the
+  // providers' API keys and webhook secrets live encrypted under keys that are
+  // deliberately NOT in this registry (lib/voice/secrets.ts), so no generic
+  // settings reader or writer can ever reach them. Off by default, and each
+  // trigger is a separate switch, so enabling the agent calls nobody by itself.
+  "voice_agent.enabled": z.boolean(),
+  // The vendor accounts calls go through, in the order they are tried. No key
+  // is in here.
+  "voice_agent.connections": voiceConnectionsSchema,
+  // Staff role NAMES that may be phoned. Anyone else is never called.
+  "voice_agent.call_roles": z.array(z.string().trim().min(1).max(60)).max(20),
+  "voice_agent.call_on_assignment": z.boolean(),
+  "voice_agent.call_on_overdue": z.boolean(),
+  // Calling window, in business_hours.timezone. End is exclusive; 24 = midnight.
+  "voice_agent.window_start_hour": z.number().int().min(0).max(23),
+  "voice_agent.window_end_hour": z.number().int().min(1).max(24),
+  "voice_agent.working_days_only": z.boolean(),
+  // Most calls in any rolling 24 hours, across everyone. 0 = none at all.
+  "voice_agent.daily_cap": z.number().int().min(0).max(1000),
+  // Minimum gap before the same person is called about the same ticket again.
+  "voice_agent.cooldown_minutes": z.number().int().min(0).max(1440),
+  // Hard ceiling on one call's length, passed to the provider.
+  "voice_agent.max_call_seconds": z.number().int().min(30).max(1800),
+
   // ── Permission delegation ──────────────────────────────────────────
   // What a restricted admin sees for a permission or role they are not
   // allowed to hand out. `hidden` (the default) shows nothing at all — no
@@ -372,6 +398,18 @@ export const SETTING_TIERS = {
   "rules.drain_batch": "technical",
   "rules.event_retention_days": "technical",
   "rules.log_retention_days": "technical",
+  // technical — the voice agent: it phones people and costs money per call
+  "voice_agent.enabled": "technical",
+  "voice_agent.connections": "technical",
+  "voice_agent.call_roles": "technical",
+  "voice_agent.call_on_assignment": "technical",
+  "voice_agent.call_on_overdue": "technical",
+  "voice_agent.window_start_hour": "technical",
+  "voice_agent.window_end_hour": "technical",
+  "voice_agent.working_days_only": "technical",
+  "voice_agent.daily_cap": "technical",
+  "voice_agent.cooldown_minutes": "technical",
+  "voice_agent.max_call_seconds": "technical",
   // technical — who may see what, so it must not be changeable by those it
   // restricts
   "permissions.undelegable_display": "technical",
